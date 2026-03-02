@@ -1,0 +1,38 @@
+{
+  "key": "OSS-4721",
+  "fields": {
+    "summary": "Alarm Notification Service - Real-time alarm forwarding to Northbound Interface",
+    "issuetype": { "name": "Story" },
+    "priority": { "name": "High" },
+    "status": { "name": "In Progress" },
+    "customfield_10016": 8,
+    "labels": ["fault-management", "northbound", "alarm", "OSS"],
+    "components": [{ "name": "Fault Management" }, { "name": "Northbound Interface" }],
+    "description": {
+      "type": "doc",
+      "version": 1,
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [{ "type": "text", "text": "As an OSS Operator, I want the system to forward real-time alarm notifications to the Northbound Interface (NBI) so that upstream EMS/NMS systems can process and display active alarms from managed network elements." }]
+        },
+        {
+          "type": "heading", "attrs": { "level": 3 },
+          "content": [{ "type": "text", "text": "Acceptance Criteria" }]
+        },
+        {
+          "type": "bulletList",
+          "content": [
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC1: When a CRITICAL or MAJOR alarm is received from a managed NE (eNB/gNB/OLT), the system SHALL forward the alarm to NBI within 5 seconds of receipt." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC2: The alarm payload MUST include: alarmId, neId, neType, alarmCode, severity (CRITICAL/MAJOR/MINOR/WARNING/CLEARED), alarmText, raisedTime (ISO 8601), and managedObjectInstance." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC3: When an alarm is cleared at the NE level, the system SHALL send a CLEARED notification to NBI within 5 seconds. The cleared notification must reference the original alarmId." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC4: If the NBI endpoint is unreachable, the system SHALL retry forwarding up to 3 times with exponential backoff (1s, 2s, 4s). After 3 failed retries, alarm MUST be persisted to dead-letter queue." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC5: The system SHALL suppress duplicate alarms — if the same alarmCode is raised for the same neId within a 60-second window, only the first SHALL be forwarded. Duplicates must be discarded with a suppression log entry." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC6: The system SHALL reject alarm notifications where mandatory fields (alarmId, neId, severity) are missing or invalid. Rejected alarms must not be forwarded to NBI." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "AC7: The alarm forwarding pipeline SHALL handle minimum 500 alarm events per second under peak load without dropping alarms." }] }] }
+          ]
+        }
+      ]
+    }
+  }
+}

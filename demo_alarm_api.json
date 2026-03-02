@@ -1,0 +1,182 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "OSS Fault Management - Alarm API",
+    "version": "2.1.0",
+    "description": "TMF 642-compliant Alarm Management API for OSS Northbound Interface"
+  },
+  "servers": [{ "url": "https://oss-api.telecom.internal/fm/v2" }],
+  "tags": [
+    { "name": "Alarms", "description": "Alarm lifecycle management" },
+    { "name": "Subscriptions", "description": "NBI alarm notification subscriptions" }
+  ],
+  "paths": {
+    "/alarms": {
+      "get": {
+        "tags": ["Alarms"],
+        "operationId": "listAlarms",
+        "summary": "Retrieve active alarms with filter support",
+        "description": "Returns paginated list of active alarms. Supports filtering by severity, neId, neType, and time range.",
+        "parameters": [
+          { "name": "severity", "in": "query", "description": "Filter by severity level", "schema": { "type": "string", "enum": ["CRITICAL","MAJOR","MINOR","WARNING","CLEARED"] } },
+          { "name": "neId", "in": "query", "description": "Filter by Network Element ID", "schema": { "type": "string", "example": "NE-gNB-001" } },
+          { "name": "neType", "in": "query", "description": "Filter by NE type", "schema": { "type": "string", "enum": ["eNB","gNB","OLT","ONU","ROADM","VNF"] } },
+          { "name": "raisedAfter", "in": "query", "description": "ISO 8601 datetime - return alarms raised after this time", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "limit", "in": "query", "description": "Max results per page (1-1000)", "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 } },
+          { "name": "offset", "in": "query", "description": "Pagination offset", "schema": { "type": "integer", "minimum": 0, "default": 0 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alarm list retrieved successfully",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "properties": {
+                "totalCount": { "type": "integer" },
+                "alarms": { "type": "array", "items": { "$ref": "#/components/schemas/Alarm" } }
+              }
+            }}}
+          },
+          "400": { "description": "Invalid filter parameters" },
+          "401": { "description": "Authentication failed - invalid or expired token" },
+          "403": { "description": "Insufficient permissions to view alarms" },
+          "500": { "description": "Internal server error" }
+        },
+        "security": [{ "bearerAuth": [] }]
+      },
+      "post": {
+        "tags": ["Alarms"],
+        "operationId": "createAlarm",
+        "summary": "Ingest a new alarm event from Network Element",
+        "description": "Accepts alarm notification from NE adapter. Validates, enriches, and forwards to NBI pipeline.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AlarmInput" } } }
+        },
+        "responses": {
+          "201": { "description": "Alarm accepted and queued for NBI forwarding" },
+          "400": { "description": "Validation failed - missing or invalid mandatory fields" },
+          "401": { "description": "Unauthorized" },
+          "409": { "description": "Duplicate alarm suppressed - same alarmCode+neId within 60s window" },
+          "422": { "description": "Alarm schema valid but business rule violation (e.g. unknown neId)" },
+          "500": { "description": "Internal processing error" }
+        },
+        "security": [{ "bearerAuth": [] }]
+      }
+    },
+    "/alarms/{alarmId}": {
+      "get": {
+        "tags": ["Alarms"],
+        "operationId": "getAlarmById",
+        "summary": "Get alarm details by ID",
+        "parameters": [
+          { "name": "alarmId", "in": "path", "required": true, "schema": { "type": "string" }, "example": "ALM-20240301-00001" }
+        ],
+        "responses": {
+          "200": { "description": "Alarm found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Alarm" } } } },
+          "400": { "description": "Invalid alarmId format" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Alarm not found" },
+          "500": { "description": "Internal server error" }
+        },
+        "security": [{ "bearerAuth": [] }]
+      },
+      "patch": {
+        "tags": ["Alarms"],
+        "operationId": "acknowledgeAlarm",
+        "summary": "Acknowledge or clear an alarm",
+        "description": "Update alarm state. Allowed transitions: ACTIVE→ACKNOWLEDGED, ACTIVE→CLEARED, ACKNOWLEDGED→CLEARED",
+        "parameters": [
+          { "name": "alarmId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": { "type": "string", "enum": ["ACKNOWLEDGE","CLEAR"] },
+              "operatorId": { "type": "string", "description": "ID of operator performing action" },
+              "comment": { "type": "string", "maxLength": 500 }
+            }
+          }}}
+        },
+        "responses": {
+          "200": { "description": "Alarm state updated" },
+          "400": { "description": "Invalid action or missing required fields" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Alarm not found" },
+          "409": { "description": "Invalid state transition (e.g. CLEARED→ACKNOWLEDGE not allowed)" },
+          "500": { "description": "Internal server error" }
+        },
+        "security": [{ "bearerAuth": [] }]
+      }
+    },
+    "/alarms/subscriptions": {
+      "post": {
+        "tags": ["Subscriptions"],
+        "operationId": "createSubscription",
+        "summary": "Register NBI endpoint for real-time alarm notifications",
+        "description": "Registers a webhook callback URL to receive real-time alarm events. Supports severity filtering.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["callbackUrl", "severityFilter"],
+            "properties": {
+              "callbackUrl": { "type": "string", "format": "uri", "description": "HTTPS URL to receive alarm events" },
+              "severityFilter": { "type": "array", "items": { "type": "string", "enum": ["CRITICAL","MAJOR","MINOR","WARNING","CLEARED"] }, "minItems": 1 },
+              "neTypeFilter": { "type": "array", "items": { "type": "string", "enum": ["eNB","gNB","OLT","ONU","ROADM","VNF"] } },
+              "authHeader": { "type": "string", "description": "Authorization header value for callback authentication" }
+            }
+          }}}
+        },
+        "responses": {
+          "201": { "description": "Subscription created successfully" },
+          "400": { "description": "Invalid callbackUrl or empty severityFilter" },
+          "401": { "description": "Unauthorized" },
+          "409": { "description": "Subscription with same callbackUrl already exists" },
+          "500": { "description": "Internal server error" }
+        },
+        "security": [{ "bearerAuth": [] }]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "schemas": {
+      "Alarm": {
+        "type": "object",
+        "required": ["alarmId", "neId", "neType", "alarmCode", "severity", "alarmText", "raisedTime", "managedObjectInstance"],
+        "properties": {
+          "alarmId":               { "type": "string", "example": "ALM-20240301-00001" },
+          "neId":                  { "type": "string", "example": "NE-gNB-001" },
+          "neType":                { "type": "string", "enum": ["eNB","gNB","OLT","ONU","ROADM","VNF"] },
+          "alarmCode":             { "type": "string", "example": "RRC_SETUP_FAILURE" },
+          "severity":              { "type": "string", "enum": ["CRITICAL","MAJOR","MINOR","WARNING","CLEARED"] },
+          "alarmText":             { "type": "string", "example": "RRC Setup Failure rate exceeded threshold on gNB NE-gNB-001" },
+          "raisedTime":            { "type": "string", "format": "date-time" },
+          "clearedTime":           { "type": "string", "format": "date-time" },
+          "managedObjectInstance": { "type": "string", "example": "ManagedElement=NE-gNB-001,GNBDUFunction=1,NRCellDU=Cell-A" },
+          "acknowledgedBy":        { "type": "string" },
+          "acknowledgedTime":      { "type": "string", "format": "date-time" }
+        }
+      },
+      "AlarmInput": {
+        "type": "object",
+        "required": ["alarmId", "neId", "neType", "alarmCode", "severity", "alarmText", "raisedTime", "managedObjectInstance"],
+        "properties": {
+          "alarmId":               { "type": "string" },
+          "neId":                  { "type": "string" },
+          "neType":                { "type": "string", "enum": ["eNB","gNB","OLT","ONU","ROADM","VNF"] },
+          "alarmCode":             { "type": "string" },
+          "severity":              { "type": "string", "enum": ["CRITICAL","MAJOR","MINOR","WARNING","CLEARED"] },
+          "alarmText":             { "type": "string" },
+          "raisedTime":            { "type": "string", "format": "date-time" },
+          "managedObjectInstance": { "type": "string" }
+        }
+      }
+    }
+  }
+}
